@@ -399,7 +399,7 @@ def fetch_vn(redash, first, last, reg_r, reg_d):
 
 
 def fetch_ny(redash, first, last, reg_r, reg_d):
-    # NY data lags ~1 day; run on/after the 2nd of the month for a full month.
+    # NY data reaches the US warehouse ~12:40 UTC on the 1st; the cron runs at 14:23 UTC.
     month = first[:7]
     redash.run_queries([
         Query(7579, params={"date": first}),                     # NY PS - Perf Monthly Unique

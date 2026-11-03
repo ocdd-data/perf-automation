@@ -229,7 +229,7 @@ def fetch_hk(redash, date, s, e):
 
 
 def fetch_ny(redash, date, s, e):
-    # NY data lags ~1 day; run on/after the 2nd of the month for a full month.
+    # NY data reaches the US warehouse ~12:40 UTC on the 1st; the cron runs at 14:23 UTC.
     # NOTE: 7644 (GMV) filters on the month-START date, so it takes `s`, not `date`.
     redash.run_queries([
         Query(7579, params={"date": date}),            # nyc_completed
