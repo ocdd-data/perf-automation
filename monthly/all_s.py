@@ -1,4 +1,5 @@
 import os
+import csv
 import calendar
 from datetime import datetime, timedelta
 
@@ -7,6 +8,85 @@ from dotenv import load_dotenv
 
 from utils.helpers import Query, Redash
 from utils.slack import SlackBot
+
+
+# Column order of the Monthly Operational Matrix sheet's product tabs (after trip_month)
+_RATES = ['all_rider_count', 'finished_rider_count', 'all_driver_count', 'finished_driver_count', 'finish_rate',
+          'match_rate', 'rc_before_dispatch_rate', 'rc_after_dispatch_rate', 'rc_rate', 'dc_rate', 'expired_rate',
+          'total_finished_rides']
+_PAYMENTS = ['cash_fin_trip_gmv', 'credit_card_fin_trip_gmv', 'tadapay_fin_trip_gmv', 'others_fin_trip_gmv',
+             'cash_fin_trip', 'credit_card_fin_trip', 'tadapay_fin_trip', 'others_fin_trip']
+_GMV = ['gmv_non_discount_trips', 'gmv_discount_trips', 'total_discount']
+SG_COLS = _RATES + ['discount_rides', 'total_booking', 'gmv'] + _GMV + _PAYMENTS
+KH_COLS = _RATES + ['discount_finished_rides', 'total_booking', 'gmv', 'gmv_usd'] + _GMV + _PAYMENTS
+SEA_COLS = _RATES + ['discount_finished_rides', 'total_booking', 'gmv'] + _GMV + _PAYMENTS
+NY_COLS = _RATES + ['discount_finished_rides', 'total_booking', 'gmv'] + _GMV + [
+  'rider_system_fee', 'driver_system_fee', 'credit_card_fin_trip_gmv', 'others_fin_trip_gmv',
+  'credit_card_fin_trip', 'others_fin_trip']
+
+# (region, car_type) -> (sheet tab, columns). NY Saver was discontinued in Sep 2026; its tab is no longer filled.
+SHEET_TABS = {
+  ('SG', 'AnyTada'): ('SG_AnyTada', SG_COLS), ('SG', 'Taxi'): ('SG_Taxi', SG_COLS),
+  ('SG', 'PH'): ('SG_PH', SG_COLS), ('SG', 'EV'): ('SG_Economy_EV', SG_COLS),
+  ('KH', '3W'): ('KH_3W', KH_COLS), ('KH', '4W'): ('KH_4W', KH_COLS), ('KH', 'Bike'): ('KH_Bike', KH_COLS),
+  ('VN', 'Car'): ('VN_Car', SEA_COLS), ('VN', 'Bike'): ('VN_Bike', SEA_COLS),
+  ('TH', 'Car'): ('TH_Car', SEA_COLS), ('TH', 'Bike'): ('TH_Bike', SEA_COLS),
+  ('NY', 'NY Ride'): ('NY Ride', NY_COLS), ('NY', 'NY Save Throo'): ('NY Save Throo', NY_COLS),
+  ('NY', 'NY Large'): ('NY Large', NY_COLS), ('NY', 'NY EV'): ('NY EV', NY_COLS),
+  ('NY', 'NY Black'): ('NY Black', NY_COLS), ('NY', 'NY Black XL'): ('NY Black XL', NY_COLS),
+  ('NY', 'NY WAV'): ('NY WAV', NY_COLS),
+}
+KH_T1_HEADERS = ['month', 'all_bookings', 'fin_trips', 'users want t1 bookings',
+                 'users want t1 and get t1 drivers bookings', 'users want t1 and get t1 drivers finished trips',
+                 'users not want t1 but get t1 drivers bookings', 'users not want t1 but get t1 drivers finished trips',
+                 't1 drivers avg earning', 't1 drivers with finished trips', 'tt drivers avg earning', 'rolling_t1_su']
+
+
+def write_sheet_rows(path, summary_cols, breakdown, t1, payment_regions, payment_row, start_date):
+  """The month laid out like the Monthly Operational Matrix sheet, to copy in by hand: one block per tab
+  (tab name, its header row(s), then the month's row in the tab's column order). Cells the sheet fills with
+  a formula (Trip, GMV (SGD), the SGD-converted GMVs, the payment-method %s) are left blank, to be copied
+  down from the month before. A product with no trips that month gets a row of 0s."""
+  def cell(v):
+    return '' if v is None or pd.isna(v) else v
+
+  blocks = []
+  blocks.append(('Sum(Trip, MVL)  - blank cells are formulas: copy them down from the month before',
+                 [[h or '(formula)' for h, _ in summary_cols]],
+                 [start_date] + [cell(v) for _, v in summary_cols[1:]]))
+
+  heads = [[''], [''], ['trip_month']]
+  row = [start_date]
+  col = 1
+  for region, buckets in payment_regions:
+    heads[0] += [region] + [''] * 5
+    heads[1] += ['Trips', '', '', '%', '', '']
+    heads[2] += buckets + buckets
+    row += [payment_row[col + i] for i in range(3)] + ['', '', '']
+    col += 6
+  blocks.append(('Payment Method  - % columns are formulas: copy them down from the month before', heads, row))
+
+  products = {(r['region'], r['car_type']): r for r in breakdown.to_dict('records')}
+  for key, (tab, cols) in SHEET_TABS.items():
+    rec = products.get(key)
+    if rec is None:
+      values = [0] * len(cols)
+    else:
+      rec = {**rec, 'discount_rides': rec.get('discount_finished_rides')}
+      values = [cell(rec.get(c)) for c in cols]
+    blocks.append((tab if rec is not None else f'{tab}  - no trips this month', [['trip_month'] + cols], [start_date] + values))
+
+  kh = t1[t1['trip_month'] == start_date].drop(columns=['region', 'trip_month'])
+  blocks.append(('KH_T1_Perf', [KH_T1_HEADERS], [start_date] + [cell(v) for v in kh.iloc[0]]))
+
+  with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+    w = csv.writer(f)
+    for name, head_rows, values in blocks:
+      w.writerow([name])
+      w.writerows(head_rows)
+      w.writerow(values)
+      w.writerow([])
+  return path
 
 
 def main():
@@ -96,7 +176,8 @@ def main():
     ('KH', '3W'), ('KH', '4W'), ('KH', 'Bike'),
     ('VN', 'Car'), ('VN', 'Bike'),
     ('TH', 'Car'), ('TH', 'Bike'),
-    ('NY', 'NY Ride'), ('NY', 'NY Saver'),
+    ('NY', 'NY Ride'), ('NY', 'NY Save Throo'),  # NY Saver was discontinued in Sep 2026
+    ('NY', 'NY Large'), ('NY', 'NY EV'), ('NY', 'NY Black'), ('NY', 'NY Black XL'), ('NY', 'NY WAV'),
   ]
 
   # Column order follows the KH/VN/TH query (gmv_usd sits next to gmv);
@@ -168,6 +249,13 @@ def main():
   slack.uploadFile(output_file, 
                    os.getenv('SLACK_CHANNEL'),
                    f'Monthly Report S for {output_date}')
+
+  # The same month laid out like the Monthly Operational Matrix sheet, to copy in tab by tab.
+  rows_file = write_sheet_rows(f'Monthly_Report_S_{output_date}_sheet_rows.csv', summary_cols, breakdown, t1,
+                               payment_regions, payment_row, start_date)
+  slack.uploadFile(rows_file,
+                   os.getenv('SLACK_CHANNEL'),
+                   f'Monthly Report S for {output_date} (rows to copy into the sheet)')
 
 if __name__ == '__main__':
   main()
