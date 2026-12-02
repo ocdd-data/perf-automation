@@ -7,13 +7,48 @@ on:
     - cron: '23 14 1 * *'  # 1st of every month, 14:23 UTC; off-peak minute (top-of-hour crons fired 3-6h late)
   workflow_dispatch:
     inputs:
+      force:
+        description: 'Post even if this period has already been reported'
+        type: boolean
+        default: false
       month:
         description: 'Month to run (YYYY-MM). Leave blank for the previous month.'
         required: false
         default: ''
 
+permissions:
+  contents: read
+  actions: read
+
+# A second start for the same report waits for the first, then its guard sees the
+# first one's success and skips.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
+  guard:
+    # Skips the run if this period's report already posted (see .github/scripts/already_posted.py).
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: check
+        name: Skip if this period already posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERIOD: month
+          TZ_OFFSET_HOURS: '0'
+          FORCE: ${{ inputs.force }}
+          EXPLICIT_PERIOD: ${{ inputs.month }}
+        run: python3 .github/scripts/already_posted.py
+
   run-investor-data:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
     runs-on: ubuntu-latest
 
     steps:

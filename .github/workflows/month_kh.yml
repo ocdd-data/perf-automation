@@ -6,9 +6,44 @@ on:
   schedule:
     - cron: '23 0 1 * *'   # KH — 1st of month 00:23 UTC (08:23 SGT); off-peak minute (top-of-hour crons fired 3-6h late)
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Post even if this period has already been reported'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+# A second start for the same report waits for the first, then its guard sees the
+# first one's success and skips.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 jobs:
+  guard:
+    # Skips the run if this period's report already posted (see .github/scripts/already_posted.py).
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: check
+        name: Skip if this period already posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERIOD: month
+          TZ_OFFSET_HOURS: '0'
+          FORCE: ${{ inputs.force }}
+        run: python3 .github/scripts/already_posted.py
+
   run-python-script:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: checkout repo content
