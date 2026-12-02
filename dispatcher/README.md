@@ -37,7 +37,24 @@ You need a fine-grained GitHub token:
 - Permissions: **Actions: read and write** (nothing else)
 - Expiry: one year. Put the renewal date in a calendar.
 
-### Option A: a cloud scheduler (preferred)
+### On the Mac Studio (where it runs today)
+
+Only after both pull requests (this one and clustering's) are merged: until then
+the workflows have no repeat check, so the dispatcher plus GitHub's timer would
+post every report twice.
+
+```
+security add-generic-password -s tada-report-dispatcher -a "$USER" -w
+git clone https://github.com/ocdd-data/perf-automation.git /tmp/perf-automation
+bash /tmp/perf-automation/dispatcher/install_mac.sh
+```
+
+The first line prompts for the token. The installer copies the dispatcher to
+`~/report-dispatcher`, loads the launchd job and prints when each report is next
+due. Turn off automatic sleep (System Settings > Energy). To stop it:
+`launchctl unload ~/Library/LaunchAgents/com.tada.report-dispatcher.plist`.
+
+### Option A: a cloud scheduler
 
 One rule per line of `SCHEDULE` in `dispatch.py`, each calling:
 
@@ -49,7 +66,7 @@ with `GH_DISPATCH_TOKEN` from the scheduler's secret store. Or one rule every
 10 minutes calling `python dispatch.py tick` with a persistent `DISPATCH_STATE`
 path.
 
-### Option B: the Mac Studio
+### Option B: any Mac, by hand (what install_mac.sh does)
 
 1. Store the token in the login Keychain:
    `security add-generic-password -s tada-report-dispatcher -a "$USER" -w`
